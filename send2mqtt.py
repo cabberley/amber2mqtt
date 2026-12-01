@@ -8,6 +8,7 @@ from const import (
     AMBER_DISCOVERY_TOPIC,
     AMBER_FORECAST_DISCOVERY_TOPIC,
     AEMO_DISCOVERY_TOPIC,
+    HOME_ASSISTANT_STATUS_TOPIC,
     AMBER_STATE_TOPIC_CURRENT,
     AMBER_STATE_TOPIC_PERIODS,
     AMBER_STATE_TOPIC_5MIN_FORECASTS,
@@ -63,6 +64,10 @@ def mqttConnectBroker():
     def on_connect(client, userdata, flags, rc, properties=None):
         if rc == 0:
             print("Connected to MQTT Broker!")
+            # Sessions are clean, so the broker forgets subscriptions whenever
+            # the connection drops. Restore them on every connection.
+            client.subscribe(HOME_ASSISTANT_STATUS_TOPIC)
+            PublishDiscovery(client)
         else:
             print("Failed to connect, return code %d\n", rc)
 
@@ -79,25 +84,7 @@ def mqttConnectBroker():
         userdata = message.payload
         print(userdata)
         if userdata == b"online":
-            amber5minForecast = False
-            amber30minForecast = False
-            amberUserForecast = False
-            amber288Forecast = True
-            for key in config["amber"]:
-                if key == "forecast5min":
-                    amber5minForecast = True if config["amber"]["forecast5min"].lower() == "true" else False
-                if key == "forecast30min":
-                    amber30minForecast = True if config["amber"]["forecast30min"].lower() == "true" else False
-                if key == "forecastUser":
-                    amberUserForecast = True if config["amber"]["forecastUser"].lower() == "true" else False
-                if key == "forecast288":
-                    amber288Forecast = True if config["amber"]["forecast288"].lower() == "true" else False
-            if amber288Forecast == True:
-                amber5minForecast = True
-                amber30minForecast = True
-            PublishDiscoveryAmberEntities(client)
-            PublishDiscoveryAemoEntities(client)
-            PublishDiscoveryAmberForecastEntities(client,amber5minForecast,amber30minForecast,amberUserForecast,amber288Forecast)
+            PublishDiscovery(client)
         # We only want to process 10 messages
         # if len(userdata) >= 10:
         #    client.unsubscribe("$SYS/#")
@@ -113,6 +100,15 @@ def mqttConnectBroker():
     return client
 
 
+def PublishDiscovery(client):
+    """Publish discovery for every enabled device to Home Assistant"""
+    PublishDiscoveryAmberEntities(client)
+    PublishDiscoveryAemoEntities(client)
+    PublishDiscoveryAmberForecastEntities(
+        client, amber5minForecast, amber30minForecast, amberUserForecast, amber288Forecast
+    )
+
+
 def PublishDiscoveryAmberEntities(client):
     """Publish the Amber Entities to Home Assistant"""
     #topic = HOME_ASSISTANT_DISCOVERY_TOPIC
@@ -124,41 +120,28 @@ def PublishDiscoveryAmberEntities(client):
         print(f"Failed to send message to topic {AMBER_DISCOVERY_TOPIC}")
 
 def PublishDiscoveryAmberForecastEntities(client,forecast5,forecast30,forecastUser,forecast288):
-    """Publish the Amber Entities to Home Assistant"""
-    #topic = HOME_ASSISTANT_DISCOVERY_TOPIC
-    # for sensor in SENSOR_LIST:
-    if forecast5:
-        discoveryMsg = mm.amberForecast5minDiscoveryMessage()  # sensor)
-        result = client.publish(
-            AMBER_FORECAST_DISCOVERY_TOPIC,
-            json.dumps(discoveryMsg), qos=0, retain=True)
-        status = result[0]
-        if status != 0:
-            print(f"Failed to send message to topic {AMBER_FORECAST_DISCOVERY_TOPIC}")
-    if forecast30:
-        discoveryMsg = mm.amberForecast30minDiscoveryMessage()
-        result = client.publish(
-            AMBER_FORECAST_DISCOVERY_TOPIC,
-            json.dumps(discoveryMsg), qos=0, retain=True)
-        status = result[0]
-        if status != 0:
-            print(f"Failed to send message to topic {AMBER_FORECAST_DISCOVERY_TOPIC}")
-    if forecastUser:
-        discoveryMsg = mm.amberForecastUserDiscoveryMessage()
-        result = client.publish(
-            AMBER_FORECAST_DISCOVERY_TOPIC,
-            json.dumps(discoveryMsg), qos=0, retain=True)
-        status = result[0]
-        if status != 0:
-            print(f"Failed to send message to topic {AMBER_FORECAST_DISCOVERY_TOPIC}")
-    if forecast288:
-        discoveryMsg = mm.amberForecast288DiscoveryMessage()
-        result = client.publish(
-            AMBER_FORECAST_DISCOVERY_TOPIC,
-            json.dumps(discoveryMsg), qos=0, retain=True)
-        status = result[0]
-        if status != 0:
-            print(f"Failed to send message to topic {AMBER_FORECAST_DISCOVERY_TOPIC}")
+    """Publish the Amber Forecast Entities to Home Assistant"""
+    forecasts = [
+        (forecast5, mm.amberForecast5minDiscoveryMessage()),
+        (forecast30, mm.amberForecast30minDiscoveryMessage()),
+        (forecastUser, mm.amberForecastUserDiscoveryMessage()),
+        (forecast288, mm.amberForecast288DiscoveryMessage()),
+    ]
+    # The forecasts share one device topic and the broker retains only the last
+    # message on it, so every forecast has to be in a single message. Home
+    # Assistant ignores sensors left out of an update. It removes a sensor when
+    # its config holds only the platform, so send that for disabled forecasts.
+    cmps = {}
+    for enabled, message in forecasts:
+        for sensor, sensorDict in message["cmps"].items():
+            cmps[sensor] = sensorDict if enabled else {"p": sensorDict["p"]}
+    discoveryMsg = {**forecasts[0][1], "cmps": cmps}
+    result = client.publish(
+        AMBER_FORECAST_DISCOVERY_TOPIC,
+        json.dumps(discoveryMsg), qos=0, retain=True)
+    status = result[0]
+    if status != 0:
+        print(f"Failed to send message to topic {AMBER_FORECAST_DISCOVERY_TOPIC}")
 
 def PublishDiscoveryAemoEntities(client):
     """Publish the AEMO Entities to Home Assistant"""

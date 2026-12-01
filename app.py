@@ -125,10 +125,6 @@ if __name__ == '__main__':
     if mqttDebug:
         client.enable_logger(mqttLogger)
     client.loop_start()
-    client.subscribe("homeassistant/status")
-    a2m.PublishDiscoveryAmberEntities(client)
-    a2m.PublishDiscoveryAemoEntities(client)
-    a2m.PublishDiscoveryAmberForecastEntities(client,amber5minForecast,amber30minForecast,amberUserForecast,amber288Forecast)
     
     scheduler.add_job(
         amberResetEstimatePrice, 'cron', minute='0,5,10,15,20,25,30,35,40,45,50,55' ,second=5)
