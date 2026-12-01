@@ -19,6 +19,9 @@ from const import (
     SENSOR_FORECAST_USER_LIST,
 )
 
+# Home Assistant removes a component when its config holds only the platform.
+REMOVED = {"p": "sensor"}
+
 
 def load_send2mqtt(**forecast_options):
     config = {
@@ -65,7 +68,14 @@ class DiscoveryTests(unittest.TestCase):
         }
 
     def retained_forecasts(self):
-        return set(self.retained()[AMBER_FORECAST_DISCOVERY_TOPIC]["cmps"])
+        """Forecast sensors that Home Assistant would create or keep."""
+        cmps = self.retained()[AMBER_FORECAST_DISCOVERY_TOPIC]["cmps"]
+        return {sensor for sensor, config in cmps.items() if config != REMOVED}
+
+    def removed_forecasts(self):
+        """Forecast sensors that Home Assistant would remove."""
+        cmps = self.retained()[AMBER_FORECAST_DISCOVERY_TOPIC]["cmps"]
+        return {sensor for sensor, config in cmps.items() if config == REMOVED}
 
     def test_every_connection_subscribes_to_home_assistant_status(self):
         client = self.broker_client()
@@ -126,11 +136,28 @@ class DiscoveryTests(unittest.TestCase):
             ),
         )
 
-    def test_missing_forecast_options_publish_no_forecast_discovery(self):
-        client = self.broker_client()
-        self.home_assistant_online(client)
+    def test_disabled_forecasts_are_removed(self):
+        client = self.broker_client(
+            forecast5min="True", forecast30min="False",
+            forecastUser="True", forecast288="False",
+        )
+        self.connected(client)
         self.assertEqual(
-            set(self.retained()), {AMBER_DISCOVERY_TOPIC, AEMO_DISCOVERY_TOPIC}
+            self.removed_forecasts(),
+            set(SENSOR_FORECAST_30MIN_LIST + SENSOR_FORECAST_5MIN_EXTENDED_LIST),
+        )
+
+    def test_all_forecasts_are_removed_when_none_are_enabled(self):
+        client = self.broker_client()
+        self.connected(client)
+        self.assertIn(AMBER_FORECAST_DISCOVERY_TOPIC, self.retained())
+        self.assertEqual(self.retained_forecasts(), set())
+        self.assertEqual(
+            self.removed_forecasts(),
+            set(
+                SENSOR_FORECAST_5MIN_LIST + SENSOR_FORECAST_30MIN_LIST
+                + SENSOR_FORECAST_USER_LIST + SENSOR_FORECAST_5MIN_EXTENDED_LIST
+            ),
         )
 
 

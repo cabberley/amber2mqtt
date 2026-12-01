@@ -121,22 +121,21 @@ def PublishDiscoveryAmberEntities(client):
 
 def PublishDiscoveryAmberForecastEntities(client,forecast5,forecast30,forecastUser,forecast288):
     """Publish the Amber Forecast Entities to Home Assistant"""
-    messages = []
-    if forecast5:
-        messages.append(mm.amberForecast5minDiscoveryMessage())
-    if forecast30:
-        messages.append(mm.amberForecast30minDiscoveryMessage())
-    if forecastUser:
-        messages.append(mm.amberForecastUserDiscoveryMessage())
-    if forecast288:
-        messages.append(mm.amberForecast288DiscoveryMessage())
-    if not messages:
-        return
+    forecasts = [
+        (forecast5, mm.amberForecast5minDiscoveryMessage()),
+        (forecast30, mm.amberForecast30minDiscoveryMessage()),
+        (forecastUser, mm.amberForecastUserDiscoveryMessage()),
+        (forecast288, mm.amberForecast288DiscoveryMessage()),
+    ]
     # The forecasts share one device topic and the broker retains only the last
-    # message on it, so every enabled forecast has to be in a single message.
-    discoveryMsg = messages[0]
-    for message in messages[1:]:
-        discoveryMsg["cmps"].update(message["cmps"])
+    # message on it, so every forecast has to be in a single message. Home
+    # Assistant ignores sensors left out of an update. It removes a sensor when
+    # its config holds only the platform, so send that for disabled forecasts.
+    cmps = {}
+    for enabled, message in forecasts:
+        for sensor, sensorDict in message["cmps"].items():
+            cmps[sensor] = sensorDict if enabled else {"p": sensorDict["p"]}
+    discoveryMsg = {**forecasts[0][1], "cmps": cmps}
     result = client.publish(
         AMBER_FORECAST_DISCOVERY_TOPIC,
         json.dumps(discoveryMsg), qos=0, retain=True)
